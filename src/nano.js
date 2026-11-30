@@ -18,6 +18,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createServer} from 'node:http';
 import {execFile} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {createHistory, RANGES} from './history.js';
 import {fetchOutdoor} from './weather.js';
@@ -282,7 +283,9 @@ function startStatusServer(config, status) {
         if (req.url === '/status.json') {
             res.writeHead(200, {'content-type': 'application/json'});
             const stale = !status.lastPollAt || Date.now() - status.lastPollAt > config.intervalMs * 2.5;
-            return res.end(JSON.stringify({...status, state: stale ? 'STALE' : status.lastError ? 'ERROR' : 'running', intervalMs: config.intervalMs, auth: authLine(config.smartthings.auth.info())}));
+            let boost = null;
+            try { boost = JSON.parse(readFileSync(new URL('../boost.json', import.meta.url), 'utf8')); } catch { /* no boost yet */ }
+            return res.end(JSON.stringify({...status, boost, state: stale ? 'STALE' : status.lastError ? 'ERROR' : 'running', intervalMs: config.intervalMs, auth: authLine(config.smartthings.auth.info())}));
         }
         const pathname = decodeURIComponent(new URL(req.url || '/', 'http://x').pathname);
         if (pathname !== '/status') {

@@ -16,8 +16,14 @@ async function refresh() {
         lastPoll = s.lastPollAt;
         const w = document.getElementById('tank-warn');
         if (w) {
-            w.hidden = !s.tankWarning;
-            if (s.tankWarning) w.textContent = `Warmwasser nur ${Math.round(s.tankWarning.temp * 10) / 10} °C: seit ${new Date(s.tankWarning.lastTank).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'})} kein Aufheizen. Modus wechseln oder Boost starten.`;
+            const hm = (d) => new Date(d).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'});
+            const b = s.boost;
+            const recent = b && (b.status === 'running' || Date.now() - new Date(b.until) < 24 * 3600_000);
+            w.hidden = !(s.tankWarning || recent);
+            if (b?.status === 'running') w.textContent = `Warmwasser-Boost läuft seit ${hm(b.since)} (${Math.round(b.from)} °C, Ziel ${b.target} °C), danach wieder ${b.restore}.`;
+            else if (recent && b.status === 'done') w.textContent = `Warmwasser-Boost ${hm(b.since)}–${hm(b.until)}: ${Math.round(b.from)} → ${Math.round(b.to)} °C (${b.reason}), Modus wieder ${b.restore}.`;
+            else if (recent) w.textContent = `Warmwasser-Boost ${hm(b.since)} nicht sauber beendet: Modus von Hand auf ${b.restore} stellen.`;
+            else if (s.tankWarning) w.textContent = `Warmwasser nur ${Math.round(s.tankWarning.temp * 10) / 10} °C: seit ${hm(s.tankWarning.lastTank)} kein Aufheizen. Modus wechseln oder Boost starten.`;
         }
         const v = s.values || {};
         badge.textContent = `nano ${s.state}`;
