@@ -37,17 +37,20 @@ const since = new Date().toISOString();
 const state = {status: 'running', since, from: start.temp, target, boostMode, restore};
 save(state);
 const until = Date.now() + MAX_H * 3600_000;
-let reason = 'timeout', lastTemp = start.temp;
-for (;;) {
+let reason = 'timeout', lastTemp = start.temp, hot = 0;
+while (Date.now() <= until) {
     await new Promise((r) => setTimeout(r, EVERY_MS));
     try {
         await api('/commands', {commands: [{component: 'main', capability: 'refresh', command: 'refresh'}]});
         const s = await tank();
         log(`tank ${s.temp} °C (reported ${s.at}), mode ${s.mode}`);
+        // a reading right after a unit restart can be bogus (45 °C for a moment while the tank was 36 °C): ignore jumps of more than 5 K
+        // and only accept the target after two checks in a row
+        if (typeof s.temp !== 'number' || Math.abs(s.temp - lastTemp) > 5) { log(`ignoring implausible reading ${s.temp} °C`); hot = 0; continue; }
         lastTemp = s.temp;
-        if (s.temp >= target) { reason = `reached ${s.temp} °C`; break; }
+        hot = s.temp >= target ? hot + 1 : 0;
+        if (hot >= 2) { reason = `reached ${s.temp} °C`; break; }
     } catch (e) { log('check failed:', e.message); }
-    if (Date.now() > until) break;
 }
 for (let i = 0; i < 5; i++) {
     try {
