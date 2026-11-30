@@ -1,7 +1,7 @@
 // Warm water stall watch: the heat pump sometimes does not reheat the tank after a large draw (about 1-2 times a year).
 // Warns when the tank is below LOW °C and the diverter valve has not been in "tank" position for STALL_MS; clears at OK °C
 // or when the valve goes to "tank" again. Push via ntfy (NTFY_URL, e.g. https://ntfy.sh/<secret-topic>); without it only the page warns.
-export const LOW = 35;
+export const LOW = 38;
 export const OK = 40;
 export const STALL_MS = 2 * 3600_000;
 

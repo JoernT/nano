@@ -30,7 +30,7 @@
 With the heater fuses off the unit still reports about 6 kW while forced mode runs (heater commanded on, booster flag "on"), while the Growatt house load stays at the compressor's 1-3 kW. This is corrected in `src/corrections.json` (21:56-23:06) for the charts, daily kWh and months. See `src/corrections.js`.
 
 ## Monitoring
-- Page banner and optional ntfy push (`NTFY_URL` in `~/nano/.env`) when the tank is below 35 °C and the valve has not been in "tank" for 2 h; clears at 40 °C or when the valve goes to "tank" (`src/tankwatch.js`).
+- Page banner and optional ntfy push (`NTFY_URL` in `~/nano/.env`) when the tank is below 38 °C (35 °C until 2026-11-30) and the valve has not been in "tank" for 2 h; clears at 40 °C or when the valve goes to "tank" (`src/tankwatch.js`).
 - The background watch for "drop below 43 °C" ended without a result: the tank never fell below 43 °C again.
 
 ## Questions for the installer
