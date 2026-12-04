@@ -52,6 +52,38 @@ systemctl show nano-poller -p WatchdogUSec -p WatchdogTimestamp -p RuntimeMaxUSe
 curl http://nano.local:8787/status      # status page
 ```
 
+## Persistent journal (why did the Pi go down?)
+
+Raspberry Pi OS ships with `Storage=volatile`: the journal lives in RAM and is gone after a reboot, so a crash leaves no trace.
+On 2026-12-04 the Pi was down for about 2.5 h and the cause could not be found for that reason. The journal is now persistent
+(`/etc/systemd/journald.conf.d/persistent.conf`, capped at 200 MB):
+
+```ini
+[Journal]
+Storage=persistent
+SystemMaxUse=200M
+```
+
+```sh
+sudo mkdir -p /etc/systemd/journald.conf.d
+# write the file above, comment out "Storage=volatile" in /etc/systemd/journald.conf, then:
+sudo mkdir -p /var/log/journal && sudo systemd-tmpfiles --create --prefix /var/log/journal
+sudo systemctl restart systemd-journald
+```
+
+After an unexpected outage:
+
+```sh
+journalctl --list-boots                 # which boots are kept
+journalctl -b -1 -e                     # end of the previous boot
+journalctl -b -1 -p err                 # errors only
+journalctl -k -b -1 | grep -iE "under-voltage|oom|mmc|i/o error|panic"
+vcgencmd get_throttled                  # 0x0 = no under-voltage/throttling since boot
+```
+
+A log that just stops, with no shutdown messages, points to a power cut or a hard hang. Look for a gap in the data as well:
+the `solar` measurement is written every 5 minutes, so a missing stretch shows when the whole Pi was off (a hung poller alone is caught by the watchdog).
+
 ## Monthly values from the heat pump display
 
 `src/energy-history.json` holds monthly values read off the pump's console, in kWh: electricity consumed and heat produced.
