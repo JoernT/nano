@@ -1,0 +1,6 @@
+[Unit]
+Description=nano network watchdog (restart Wi-Fi / driver / reboot when the gateway is unreachable)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/nano-net-watchdog.sh

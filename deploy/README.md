@@ -119,3 +119,10 @@ The unnamed sensor `de6910125107` is out of range from the Pi's current spot and
 - A second Pi or ESP32 as a Bluetooth relay in the far room would do the same job.
 
 Check what the Pi hears (a one-off scan that only prints, it can run next to the service): `ssh jwt@nano 'cd nano && .venv/bin/python src/room-sensors.py --dry'`.
+
+## Network watchdog
+
+The Wi-Fi chip (brcmfmac) once hung after a band roam (see `docs/wifi-outage-2026-12-10.md`). The Pi is pinned to 2.4 GHz
+and `nano-net-watchdog.timer` restarts Wi-Fi, reloads the driver, and finally reboots when the gateway is unreachable.
+Install: `scp deploy/nano-net-watchdog.* jwt@nano:/tmp/ && ssh jwt@nano 'sudo install -m755 /tmp/nano-net-watchdog.sh /usr/local/bin/ && sudo install -m644 /tmp/nano-net-watchdog.{service,timer} /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now nano-net-watchdog.timer'`.
+Log: `journalctl -t nano-net-watchdog`.
