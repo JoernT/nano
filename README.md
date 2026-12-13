@@ -62,3 +62,4 @@ used (on-going), you'll need to create a separate sensor for total energy that a
 I'm happy to submit a PR for this, unless @JPHutchins wants to. 😄
 
 test
+
