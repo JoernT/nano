@@ -272,10 +272,12 @@ function startStatusServer(config, status) {
         }
         if (req.url?.startsWith('/api/history')) {
             // read-only history for the report page (src/report.html), served from InfluxDB
-            const range = new URL(req.url, 'http://x').searchParams.get('range') || '7d';
+            const params = new URL(req.url, 'http://x').searchParams;
+            const range = params.get('range') || '7d';
+            const toParam = Number(params.get('to')); // end of the window in ms since epoch, default now
             const headers = {'content-type': 'application/json', 'access-control-allow-origin': '*'};
             if (!RANGES[range]) { res.writeHead(400, headers); return res.end(JSON.stringify({error: `range must be one of ${Object.keys(RANGES).join(', ')}`})); }
-            history(range)
+            history(range, params.get('to') && Number.isFinite(toParam) && toParam > 0 ? toParam : undefined)
                 .then((h) => { res.writeHead(200, headers); res.end(JSON.stringify(h)); })
                 .catch((e) => { log('history:', e.message); res.writeHead(500, headers); res.end(JSON.stringify({error: e.message})); });
             return;

@@ -44,21 +44,27 @@ export function createHistory(config) {
     const rows = (flux) => api.collectRows(flux);
     const pairs = (rs) => rs.map((r) => [Date.parse(r._time), r._value]);
 
-    return async function history(rangeKey) {
+    // endMs: end of the window (default and maximum: now), so earlier data can be browsed
+    return async function history(rangeKey, endMs) {
         const range = RANGES[rangeKey];
         if (!range) throw new Error(`unknown range ${rangeKey}`);
         const {hours, every} = range;
+        const to = Number.isFinite(endMs) ? Math.min(endMs, Date.now()) : Date.now();
+        const from = to - hours * 3600_000;
+        const iso = (ms) => new Date(ms).toISOString();
+        // flux range of the window, optionally starting some hours earlier
+        const win = (extraHours = 0) => `range(start: ${iso(from - extraHours * 3600_000)}, stop: ${iso(to)})`;
         const base = `from(bucket: "${bucket}")`;
-        const mean = (measurement, field, extra = '') => rows(`${base} |> range(start: -${hours}h)
+        const mean = (measurement, field, extra = '') => rows(`${base} |> ${win()}
             |> filter(fn: (r) => r._measurement == "${measurement}" and r._field == "${field}" ${extra})
             |> aggregateWindow(every: ${every}, fn: mean, createEmpty: false)`);
 
-        const hourly = (measurement, extra) => rows(`${base} |> range(start: -${hours}h)
+        const hourly = (measurement, extra) => rows(`${base} |> ${win()}
             |> filter(fn: (r) => r._measurement == "${measurement}" and r._field == "temp" ${extra})
             |> aggregateWindow(every: 1h, fn: mean, createEmpty: false)`);
 
         // the device only reports a temperature when it changes: remember the value that was valid when the window starts
-        const tempsBefore = rows(`${base} |> range(start: -90d, stop: -${hours}h)
+        const tempsBefore = rows(`${base} |> range(start: ${iso(from - 90 * 86400_000)}, stop: ${iso(from)})
             |> filter(fn: (r) => r._measurement == "temperature" and r._field == "temp")
             |> group(columns: ["component"]) |> last()`);
 
@@ -74,16 +80,16 @@ export function createHistory(config) {
             mean('temperature', 'temp'),
             mean('room_climate', 'temp'),
             mean('powerconsumption', 'power', 'and r.component == "heatpump"'),
-            rows(`${base} |> range(start: -${hours}h)
+            rows(`${base} |> ${win()}
                 |> filter(fn: (r) => r._measurement == "ehs_cycle" and r.kind == "outdoor" and r._field == "raw")
                 |> sort(columns: ["_time"])`),
             // state points keep the device timestamp of the last change, so look back further
-            rows(`${base} |> range(start: -90d)
+            rows(`${base} |> range(start: ${iso(to - 90 * 86400_000)}, stop: ${iso(to)})
                 |> filter(fn: (r) => r._measurement == "state" and (${STATES.map((s) => `(r.component == "${s.component}" and r.attribute == "${s.attribute}")`).join(' or ')}))
                 |> sort(columns: ["_time"])`),
             rows(`import "timezone"
                 option location = timezone.location(name: "${TZ}")
-                ${base} |> range(start: -${hours + 24}h)
+                ${base} |> ${win(24)}
                 |> filter(fn: (r) => r._measurement == "powerconsumption" and r._field == "energy" and r.component == "heatpump")
                 |> aggregateWindow(every: 1d, fn: last, createEmpty: false)
                 |> difference()`),
@@ -97,7 +103,7 @@ export function createHistory(config) {
         const SOLAR_FIELDS = ['pv_w', 'pv1_w', 'pv2_w', 'load_w', 'soc', 'grid_import_w', 'grid_export_w', 'charge_w', 'discharge_w'];
         const dayMax = (field) => rows(`import "timezone"
                 option location = timezone.location(name: "${TZ}")
-                ${base} |> range(start: -${hours + 24}h)
+                ${base} |> ${win(24)}
                 |> filter(fn: (r) => r._measurement == "solar" and r._field == "${field}")
                 |> aggregateWindow(every: 1d, fn: max, createEmpty: false)`);
         const DAY_FIELDS = ['pv_kwh_today', 'load_kwh_today', 'import_kwh_today', 'export_kwh_today'];
@@ -157,8 +163,6 @@ export function createHistory(config) {
             const yl = [...years.values()].map((y) => ({year: y.year, consumed: Math.round(y.consumed * 10) / 10, months: y.months, produced: y.copProduced || undefined, cop: y.copConsumed ? Math.round((y.copProduced / y.copConsumed) * 100) / 100 : undefined}));
             return {months: list, years: yl};
         })();
-        const to = Date.now();
-        const from = to - hours * 3600_000;
 
         const group = (rs, tag) => {
             const out = {};
@@ -215,12 +219,14 @@ export function createHistory(config) {
             const k = new Date(t).toLocaleDateString('sv-SE', {timeZone: TZ});
             (hzByDay.get(k) || hzByDay.set(k, []).get(k)).push(hz);
         }
+        // a day is partial when the window ends inside it (running day, or a window that ends in the past)
+        const nextDayStart = (day) => dayStartMs(new Date(dayStartMs(day, TZ) + 36 * 3600_000).toLocaleDateString('sv-SE', {timeZone: TZ}), TZ);
         const daily = dailyStats(runs).map((d) => {
             const outdoor = mean1(outByDay.get(d.day));
-            return {...d, kwh: kwh.get(d.day), outdoor, hdd: heatingDegreeDays(outdoor), roomMean: mean1(roomByDay.get(d.day)), avgHz: mean1(hzByDay.get(d.day)), partial: dayStartMs(d.day, TZ) < (samples[0]?.t ?? 0)};
+            return {...d, kwh: kwh.get(d.day), outdoor, hdd: heatingDegreeDays(outdoor), roomMean: mean1(roomByDay.get(d.day)), avgHz: mean1(hzByDay.get(d.day)), partial: dayStartMs(d.day, TZ) < (samples[0]?.t ?? 0) || nextDayStart(d.day) > to};
         });
         const exps = experiments();
-        const phases = phaseStats(daily, exps, Date.now(), TZ, samples[0]?.t);
+        const phases = phaseStats(daily, exps, to, TZ, samples[0]?.t);
 
         const states = {};
         for (const s of STATES) {

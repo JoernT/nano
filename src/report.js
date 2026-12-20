@@ -5,6 +5,9 @@ const API = '/api/history';
 const GROUP = 'nano'; // same group = synchronised zoom and tooltip
 const charts = {};
 let view = {}; // selected window and experiments
+let endMs = null; // end of the shown window in ms; null = now (live)
+let loadSeq = 0; // only the newest load may draw
+const WINDOW_H = {'24h': 24, '7d': 168, '30d': 720};
 // warm water phases (diverter valve on "tank") as light orange bands in every time chart
 const tankBands = () => {
     const pts = view.valve || [];
@@ -22,7 +25,8 @@ const STATE_COLORS = {auto: '#2e86ab', heat: '#e4572e', cool: '#76b041', room: '
 
 const dark = matchMedia('(prefers-color-scheme: dark)').matches;
 const base = (extra) => ({
-    chart: {group: GROUP, height: 260, toolbar: {show: true, tools: {download: false}}, zoom: {type: 'x'}, animations: {enabled: false}, background: 'transparent', foreColor: dark ? '#bbb' : '#555', ...extra.chart},
+    // dragging pans a zoomed chart (ApexCharts) or moves the whole window (see enableDragShift); zoom with the magnifier in the toolbar
+    chart: {group: GROUP, height: 260, toolbar: {show: true, autoSelected: 'pan', tools: {download: false, pan: true}}, zoom: {type: 'x'}, animations: {enabled: false}, background: 'transparent', foreColor: dark ? '#bbb' : '#555', ...extra.chart},
     theme: {mode: dark ? 'dark' : 'light'},
     dataLabels: {enabled: false},
     colors: COLORS,
@@ -34,10 +38,38 @@ const base = (extra) => ({
     ...extra.rest,
 });
 
+// dragging a time chart that shows the whole window moves the window by the dragged distance and loads that data;
+// a zoomed chart is panned by ApexCharts itself
+function enableDragShift(id, el) {
+    if (el.dataset.drag) return; // the element stays, only its chart is replaced on every redraw
+    el.dataset.drag = '1';
+    el.style.cursor = 'grab';
+    let x0 = null;
+    el.addEventListener('pointerdown', (e) => { x0 = e.button === 0 && !e.target.closest('.apexcharts-toolbar') ? e.clientX : null; });
+    window.addEventListener('pointerup', (e) => {
+        if (x0 === null) return;
+        const dx = e.clientX - x0;
+        x0 = null;
+        const w = charts[id]?.w;
+        if (!w || w.config.xaxis.type !== 'datetime' || !view.min || Math.abs(dx) < 25) return;
+        if (w.globals.minX > view.min + 60_000 || w.globals.maxX < view.max - 60_000) return; // zoomed in
+        const end = view.max - (dx / w.globals.gridWidth) * (view.max - view.min); // drag right = earlier data
+        if (end >= Date.now() - 60_000 && endMs === null) return; // already at the present
+        endMs = end >= Date.now() - 60_000 ? null : Math.round(end);
+        load(range);
+    });
+}
+
+function syncShift() {
+    document.querySelectorAll('#shift button[data-shift="1"], #shift button[data-shift="0"]').forEach((b) => { b.disabled = endMs === null; });
+}
+
 function draw(id, options) {
     charts[id]?.destroy();
-    charts[id] = new ApexCharts(document.getElementById(id), options);
+    const el = document.getElementById(id);
+    charts[id] = new ApexCharts(el, options);
     charts[id].render();
+    enableDragShift(id, el);
 }
 
 const fmt = (n, d = 1) => (n === undefined || n === null ? '–' : Number(n).toFixed(d));
@@ -76,8 +108,8 @@ function renderSolar(h) {
     const today = (sol.pvDaily || []).find(([d]) => d === todayKey)?.[1];
     const sum = (sol.pvDaily || []).reduce((a, [, v]) => a + v, 0);
     const tiles = [
-        [fmt(last(sol.pv_w), 0) + ' W', 'PV jetzt'],
-        [fmt(last(sol.soc), 0) + ' %', 'Batterie'],
+        [fmt(last(sol.pv_w), 0) + ' W', view.live ? 'PV jetzt' : 'PV am Fensterende'],
+        [fmt(last(sol.soc), 0) + ' %', view.live ? 'Batterie' : 'Batterie am Fensterende'],
         [today !== undefined ? fmt(today) + ' kWh' : '–', 'PV heute'],
         [(sol.pvDaily || []).length ? fmt(sum) + ' kWh' : '–', 'PV im Zeitraum'],
         [sol.pvTotal !== undefined ? Math.round(sol.pvTotal).toLocaleString('de-DE') + ' kWh' : '–', `PV gesamt seit ${PV_SINCE}`],
@@ -147,23 +179,6 @@ function renderSolarDay(h) {
         plotOptions: {bar: {columnWidth: '75%'}},
         yaxis: {title: {text: 'kWh'}, decimalsInFloat: 0},
         tooltip: {shared: true, intersect: false, y: {formatter: (v) => (v === null || v === undefined ? '–' : `${Number(v).toFixed(1)} kWh`)}},
-    });
-}
-
-function renderHdd(h) {
-    const today = new Date().toLocaleDateString('sv-SE', {timeZone: 'Europe/Berlin'});
-    const rows = h.daily.filter((d) => d.day !== today);
-    draw('c-hdd', {
-        ...base({chart: {type: 'line', group: undefined, height: 240}, rest: {}}),
-        series: [
-            {name: 'kWh je Gradtag', type: 'column', data: rows.map((d) => (d.kwh !== undefined && d.hdd >= 1 ? Math.round((d.kwh / d.hdd) * 100) / 100 : null))},
-            {name: 'Starts pro Tag', type: 'line', data: rows.map((d) => d.starts)},
-        ],
-        xaxis: {categories: rows.map((d) => d.day)},
-        annotations: {},
-        stroke: {width: [0, 3]},
-        yaxis: [{title: {text: 'kWh/Gradtag'}, decimalsInFloat: 2}, {opposite: true, title: {text: 'Starts'}, decimalsInFloat: 0}],
-        tooltip: {shared: true},
     });
 }
 
@@ -314,21 +329,25 @@ function allSeriesTooltip({series, dataPointIndex, w}) {
 async function load(range, quiet = false) {
     const msg = document.getElementById('msg');
     if (!quiet) msg.textContent = 'lade …';
+    const seq = ++loadSeq;
+    syncShift();
     let h;
     try {
-        const r = await fetch(`${API}?range=${range}`);
+        const r = await fetch(`${API}?range=${range}${endMs === null ? '' : `&to=${endMs}`}`);
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
         h = await r.json();
     } catch (e) {
-        msg.textContent = `Fehler beim Laden: ${e.message} (läuft der Poller auf Port 8787?)`;
+        if (seq === loadSeq) msg.textContent = `Fehler beim Laden: ${e.message} (läuft der Poller auf Port 8787?)`;
         return;
     }
-    view = {min: h.from, max: h.to, experiments: h.experiments, valve: h.states?.diverterValve};
+    if (seq !== loadSeq) return; // a newer window was requested meanwhile
+    view = {min: h.from, max: h.to, experiments: h.experiments, valve: h.states?.diverterValve, live: endMs === null};
     const firsts = [h.hz, h.power, ...Object.values(h.rooms), ...Object.values(h.temps)].map((pts) => pts?.[0]?.[0]).filter((t) => t !== undefined);
     const first = firsts.length ? Math.min(...firsts) : null;
     const f = (t) => new Date(t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
     const gap = first && first - h.from > 3600_000;
     document.getElementById('range-info').innerHTML = `Zeitraum ${f(h.from)} – ${f(h.to)}`
+        + (view.live ? '' : ' · <span class="past">Vergangenheit</span>')
         + ' · <span class="tank-key">orange = Warmwasserbereitung</span>'
         + (!first ? ' · <b class="warn">keine Daten</b>' : gap ? ` · <b class="warn">Daten erst ab ${f(first)}</b> (davor leer)` : '');
     msg.textContent = `Stand ${new Date(h.to).toLocaleString('de-DE')}`;
@@ -380,25 +399,6 @@ async function load(range, quiet = false) {
         ...((view.max - view.min) <= 25 * 3600_000 ? {xaxis: {...base({chart: {}, rest: {}}).xaxis, tickAmount: Math.round((view.max - view.min) / 3600_000), labels: {datetimeUTC: false, format: 'HH:mm', rotate: -45, rotateAlways: true}}} : {}),
         yaxis: [{title: {text: 'W'}, decimalsInFloat: 0}, {opposite: true, title: {text: 'Hz'}, decimalsInFloat: 0}],
     });
-    const days = h.daily.map((d) => d.day);
-    draw('c-daily', {
-        ...base({chart: {type: 'line', group: undefined}, rest: {}}),
-        series: [
-            {name: 'Starts', type: 'column', data: h.daily.map((d) => d.starts)},
-            {name: 'Kurzläufe', type: 'column', data: h.daily.map((d) => d.shortCycles)},
-            {name: 'Energie (kWh)', type: 'line', data: h.daily.map((d) => d.kwh ?? null)},
-        ],
-        xaxis: {categories: days},
-        annotations: {},
-        stroke: {width: [0, 0, 3]},
-        yaxis: [
-            {seriesName: 'Starts', title: {text: 'Starts'}, decimalsInFloat: 0},
-            {seriesName: 'Starts', show: false},
-            {seriesName: 'Energie (kWh)', opposite: true, title: {text: 'kWh'}, decimalsInFloat: 1},
-        ],
-        tooltip: {shared: true},
-    });
-    renderHdd(h);
     renderTrend(h);
     renderSolar(h);
     renderSolarDay(h);
@@ -423,6 +423,19 @@ nav.addEventListener('click', (e) => {
     try {
         localStorage.setItem('nano-range', range);
     } catch {}
+    load(range);
+});
+
+// move the window back and forth by its own length (a day, a week, 30 days)
+document.getElementById('shift').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    const dir = Number(b.dataset.shift);
+    if (dir === 0) endMs = null;
+    else {
+        const end = (endMs ?? Date.now()) + dir * WINDOW_H[range] * 3600_000;
+        endMs = end >= Date.now() - 60_000 ? null : end;
+    }
     load(range);
 });
 
@@ -453,7 +466,8 @@ load(range);
 // is visible, and right away when it becomes visible again
 function autoRefresh() {
     if (document.visibilityState !== 'visible') return;
-    load(range, true);
+    if (endMs === null) load(range, true); // an earlier window does not change
+
     document.getElementById('s-load-current')?.submit?.(); // live values of the Fore page (a click on the trigger does not fire from script)
 }
 window.addEventListener('nano-polled', autoRefresh); // status.js sees a new poll within 20 s

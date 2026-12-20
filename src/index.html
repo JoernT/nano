@@ -31,6 +31,11 @@
         <button data-range="7d">7 Tage</button>
         <button data-range="30d">30 Tage</button>
     </nav>
+    <nav id="shift">
+        <button data-shift="-1" title="Zeitfenster zurück">◀ zurück</button>
+        <button data-shift="1" title="Zeitfenster vor" disabled>vor ▶</button>
+        <button data-shift="0" title="Zum aktuellen Zeitpunkt" disabled>Jetzt</button>
+    </nav>
 </header>
 <div id="view-heat">
 <div class="wrapper">
@@ -116,8 +121,6 @@
 <section id="summary" class="tiles"></section>
 <section class="panel"><h2>Leistung &amp; Verdichter</h2><div id="c-power"></div></section>
 <section class="panel"><h2>Heizkurve: Vorlauf vs. Außentemperatur <small id="corr"></small></h2><div id="c-curve"></div></section>
-<section class="panel"><h2>Starts pro Tag &amp; Energie</h2><div id="c-daily"></div></section>
-<section class="panel"><h2>Energie pro Gradtag <small>kWh je Gradtag 20/15, nur volle Tage</small></h2><div id="c-hdd"></div></section>
 <section class="panel"><h2>Trend <small>gleitender 7-Tage-Schnitt; letzte vs. vorherige 7 volle Tage (Zeitraum 30 Tage für mehr Verlauf)</small></h2><div id="trend"></div><div id="c-trend"></div></section>
 <section class="panel"><h2>Phasen zwischen Änderungen <small>Änderungen in src/experiments.json eintragen</small></h2><div id="phases"></div></section>
 <section class="panel"><h2>Zustände</h2><div id="c-states"></div><p id="state-legend" class="legend"></p></section>
