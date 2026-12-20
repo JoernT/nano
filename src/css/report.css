@@ -2,7 +2,8 @@
 @media (prefers-color-scheme: dark) { :root { --fg: #eee; --muted: #999; --bg: #15171a; --panel: #1e2125; } }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 0 1rem 3rem; font-family: system-ui, sans-serif; color: var(--fg); background: var(--bg); max-width: 72rem; margin-inline: auto; }
-.bar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; padding: 1rem 0; }
+.bar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding: .6rem 0; position: sticky; top: 0; z-index: 100; background: var(--bg); border-bottom: 1px solid color-mix(in srgb, var(--muted) 25%, transparent); }
+#status[open] #st-body { max-height: 60vh; overflow: auto; } /* an opened status panel must not cover the whole page */
 .bar h1 { font-size: 1.3rem; font-weight: 300; margin: 0; }
 .bar nav { margin-left: auto; }
 .bar a { color: var(--muted); text-decoration: none; }
